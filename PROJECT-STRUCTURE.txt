@@ -1,0 +1,7 @@
+ServiceOS-Tenant-RBAC/
+  app/api/auth/me/route.ts
+  lib/auth/authorization.ts
+  lib/auth/permissions.ts
+  lib/auth/session.ts
+  tests/permissions.test.ts
+  README-INSTALL.md
