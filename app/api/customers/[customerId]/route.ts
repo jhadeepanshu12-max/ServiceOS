@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requirePermission } from "@/lib/auth/authorization";
-import { tenantRecordWhere, tenantWhere } from "@/lib/auth/tenant-scope";
+import { tenantRecordWhere } from "@/lib/auth/tenant-scope";
 import { updateCustomerSchema } from "@/lib/customers/schema";
-import { authFailure, invalidJson, isPrismaUniqueError, validationFailure } from "@/lib/customers/http";
+import { authFailure, invalidJson,  validationFailure } from "@/lib/customers/http";
 
 type RouteContext = { params: Promise<{ customerId: string }> };
 

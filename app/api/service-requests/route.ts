@@ -24,12 +24,21 @@ export async function GET(request: NextRequest) {
   const url = new URL(request.url);
   const status = url.searchParams.get("status");
   const customerId = url.searchParams.get("customerId");
+  const search = url.searchParams.get("search")?.trim();
   const where = tenantWhere(auth.context, {
     ...(customerId ? { customerId } : {}),
     ...(status && Object.values(ServiceRequestStatus).includes(status as ServiceRequestStatus) ? { status: status as ServiceRequestStatus } : {}),
+    ...(search ? {
+      OR: [
+        { title: { contains: search, mode: "insensitive" as const } },
+        { requestCode: { contains: search, mode: "insensitive" as const } },
+        { customer: { name: { contains: search, mode: "insensitive" as const } } },
+        { asset: { name: { contains: search, mode: "insensitive" as const } } },
+      ],
+    } : {}),
   });
   const [data, total] = await prisma.$transaction([
-    prisma.serviceRequest.findMany({ where, skip, take, orderBy: { reportedAt: "desc" }, include: { customer: { select: { id: true, name: true, customerCode: true } }, asset: { select: { id: true, name: true, assetCode: true } } } }),
+    prisma.serviceRequest.findMany({ where, skip, take, orderBy: { reportedAt: "desc" }, include: { customer: { select: { id: true, name: true, customerCode: true } }, asset: { select: { id: true, name: true, assetCode: true } }, jobs: { select: { id: true, jobCode: true, status: true } } } }),
     prisma.serviceRequest.count({ where }),
   ]);
   return NextResponse.json({ data, pagination: { page, pageSize, total, pages: Math.ceil(total / pageSize) } });
