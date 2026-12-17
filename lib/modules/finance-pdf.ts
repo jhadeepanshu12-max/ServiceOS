@@ -1,0 +1,93 @@
+export type PdfLine = string;
+
+function safeText(value: unknown): string {
+  return String(value ?? "")
+    .normalize("NFKD")
+    .replace(/[^\x20-\x7E]/g, "?")
+    .replace(/[\\()]/g, (character) => `\\${character}`)
+    .replace(/[\r\n\t]+/g, " ")
+    .slice(0, 180);
+}
+
+export function wrapPdfText(value: unknown, width = 92): string[] {
+  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  if (!text) return [""];
+  const words = text.split(" ");
+  const lines: string[] = [];
+  let line = "";
+  for (const word of words) {
+    const chunks = word.length > width ? word.match(new RegExp(`.{1,${width}}`, "g")) ?? [word] : [word];
+    for (const chunk of chunks) {
+      if (line && `${line} ${chunk}`.length > width) { lines.push(line); line = chunk; }
+      else line = line ? `${line} ${chunk}` : chunk;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/** Creates a dependency-free, standards-compliant text PDF with A4 pages. */
+export function createTextPdf(lines: PdfLine[]): Uint8Array {
+  const wrapped = lines.flatMap((line) => wrapPdfText(line));
+  const pageChunks: string[][] = [];
+  for (let index = 0; index < wrapped.length; index += 48) pageChunks.push(wrapped.slice(index, index + 48));
+  if (pageChunks.length === 0) pageChunks.push([]);
+
+  const objects: string[] = [];
+  const pageIds: number[] = [];
+  const fontId = 3;
+  const boldFontId = 4;
+  objects[1] = "<< /Type /Catalog /Pages 2 0 R >>";
+  objects[fontId] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+  objects[boldFontId] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>";
+  pageChunks.forEach((chunk, index) => {
+    const pageId = 5 + index * 2;
+    const contentId = pageId + 1;
+    pageIds.push(pageId);
+    const commands = chunk.map((line, lineIndex) => {
+      const y = 790 - lineIndex * 15;
+      const section = /^(BILL TO|PREPARED FOR|DESCRIPTION \||TAX INVOICE|QUOTATION)$/.test(line);
+      const font = lineIndex === 0 || section ? "F2 12" : "F1 9";
+      const text = `BT /${font} Tf 48 ${y} Td (${safeText(line)}) Tj ET`;
+      return section && lineIndex > 1 ? `${text}\n0.65 G 0.5 w 48 ${y - 4} m 547 ${y - 4} l S 0 G` : text;
+    }).join("\n");
+    const stream = `${commands}\n`;
+    objects[contentId] = `<< /Length ${Buffer.byteLength(stream, "ascii")} >>\nstream\n${stream}endstream`;
+    objects[pageId] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${fontId} 0 R /F2 ${boldFontId} 0 R >> >> /Contents ${contentId} 0 R >>`;
+  });
+  objects[2] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>`;
+
+  let pdf = "%PDF-1.4\n%ServiceOS\n";
+  const offsets = [0];
+  for (let id = 1; id < objects.length; id++) {
+    offsets[id] = Buffer.byteLength(pdf, "ascii");
+    pdf += `${id} 0 obj\n${objects[id]}\nendobj\n`;
+  }
+  const xrefOffset = Buffer.byteLength(pdf, "ascii");
+  pdf += `xref\n0 ${objects.length}\n0000000000 65535 f \n`;
+  for (let id = 1; id < objects.length; id++) pdf += `${String(offsets[id]).padStart(10, "0")} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+  return new Uint8Array(Buffer.from(pdf, "ascii"));
+}
+
+export function formatPdfMoney(value: unknown): string {
+  const amount = Number(value ?? 0);
+  return `INR ${Number.isFinite(amount) ? amount.toFixed(2) : "0.00"}`;
+}
+
+export function invoicePdfLines(record: {
+  invoiceCode: string; status: string; issueDate: Date; dueDate: Date | null; subtotal: unknown; taxAmount: unknown; discount: unknown; total: unknown; amountPaid: unknown; notes?: string | null;
+  customer: { name: string; email?: string | null; phone?: string | null; address?: string | null };
+  items: Array<{ description: string; quantity: unknown; unitPrice: unknown; taxRate: unknown; lineTotal: unknown }>;
+}, companyName: string): string[] {
+  const balance = Math.max(0, Number(record.total) - Number(record.amountPaid));
+  return [companyName, "TAX INVOICE", `Invoice: ${record.invoiceCode}`, `Status: ${record.status}`, `Issue date: ${record.issueDate.toLocaleDateString("en-IN")}`, `Due date: ${record.dueDate?.toLocaleDateString("en-IN") ?? "Not specified"}`, "", "BILL TO", record.customer.name, record.customer.email ?? "", record.customer.phone ?? "", record.customer.address ?? "", "", "DESCRIPTION | QTY | UNIT PRICE | TAX | LINE TOTAL", ...record.items.map((item) => `${item.description} | ${item.quantity} | ${formatPdfMoney(item.unitPrice)} | ${item.taxRate}% | ${formatPdfMoney(item.lineTotal)}`), "", `Subtotal: ${formatPdfMoney(record.subtotal)}`, `Tax: ${formatPdfMoney(record.taxAmount)}`, `Discount: ${formatPdfMoney(record.discount)}`, `Invoice total: ${formatPdfMoney(record.total)}`, `Amount received: ${formatPdfMoney(record.amountPaid)}`, `Balance due: ${formatPdfMoney(balance)}`, "", `Notes: ${record.notes ?? "-"}`, "Generated by ServiceOS"];
+}
+
+export function quotationPdfLines(record: {
+  quoteCode: string; status: string; issueDate: Date; validUntil: Date | null; subtotal: unknown; taxAmount: unknown; discount: unknown; total: unknown; notes?: string | null;
+  customer: { name: string; email?: string | null; phone?: string | null; address?: string | null };
+  items: Array<{ description: string; quantity: unknown; unitPrice: unknown; taxRate: unknown; lineTotal: unknown }>;
+}, companyName: string): string[] {
+  return [companyName, "QUOTATION", `Quotation: ${record.quoteCode}`, `Status: ${record.status}`, `Issue date: ${record.issueDate.toLocaleDateString("en-IN")}`, `Valid until: ${record.validUntil?.toLocaleDateString("en-IN") ?? "Not specified"}`, "", "PREPARED FOR", record.customer.name, record.customer.email ?? "", record.customer.phone ?? "", record.customer.address ?? "", "", "DESCRIPTION | QTY | UNIT PRICE | TAX | LINE TOTAL", ...record.items.map((item) => `${item.description} | ${item.quantity} | ${formatPdfMoney(item.unitPrice)} | ${item.taxRate}% | ${formatPdfMoney(item.lineTotal)}`), "", `Subtotal: ${formatPdfMoney(record.subtotal)}`, `Tax: ${formatPdfMoney(record.taxAmount)}`, `Discount: ${formatPdfMoney(record.discount)}`, `Quotation total: ${formatPdfMoney(record.total)}`, "", `Notes: ${record.notes ?? "-"}`, "This quotation is subject to the stated validity period.", "Generated by ServiceOS"];
+}

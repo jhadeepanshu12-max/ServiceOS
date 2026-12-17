@@ -99,6 +99,32 @@ enum PaymentStatus {
   REFUNDED
 }
 
+enum InventoryMovementType {
+  RECEIVE
+  ISSUE
+  RETURN
+  ADJUSTMENT
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+enum GoodsReceiptStatus {
+  POSTED
+  VOID
+}
+
+enum PurchaseReturnStatus {
+  POSTED
+  VOID
+}
+
 model Tenant {
   id        String       @id @default(cuid())
   name      String
@@ -123,6 +149,17 @@ model Tenant {
   invoiceItems InvoiceItem[]
   payments     Payment[]
   auditLogs    AuditLog[]
+  inventoryParts InventoryPart[]
+  inventoryLocations InventoryLocation[]
+  inventoryBalances InventoryBalance[]
+  inventoryMovements InventoryMovement[]
+  suppliers Supplier[]
+  purchaseOrders PurchaseOrder[]
+  purchaseOrderItems PurchaseOrderItem[]
+  goodsReceipts GoodsReceipt[]
+  goodsReceiptItems GoodsReceiptItem[]
+  purchaseReturns PurchaseReturn[]
+  purchaseReturnItems PurchaseReturnItem[]
 
   @@index([status])
   @@map("tenants")
@@ -295,6 +332,7 @@ model ServiceJob {
   request     ServiceRequest     @relation(fields: [tenantId, requestId], references: [tenantId, id], onDelete: Restrict)
   assignments JobAssignment[]
   history     JobStatusHistory[]
+  inventoryMovements InventoryMovement[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, jobCode])
@@ -469,4 +507,280 @@ model AuditLog {
   @@index([tenantId, entityType, entityId])
   @@index([tenantId, actorUserId])
   @@map("audit_logs")
+}
+
+
+model InventoryPart {
+  id           String   @id @default(cuid())
+  tenantId     String
+  sku          String
+  name         String
+  category     String
+  description  String?
+  unit         String   @default("pcs")
+  costPrice    Decimal  @default(0) @db.Decimal(12, 2)
+  sellingPrice Decimal  @default(0) @db.Decimal(12, 2)
+  reorderLevel Decimal  @default(0) @db.Decimal(12, 3)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  stockLevels InventoryBalance[]
+  movements   InventoryMovement[]
+  purchaseOrderItems PurchaseOrderItem[]
+  goodsReceiptItems GoodsReceiptItem[]
+  purchaseReturnItems PurchaseReturnItem[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sku])
+  @@index([tenantId, name])
+  @@index([tenantId, category])
+  @@map("inventory_parts")
+}
+
+model InventoryLocation {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  code      String
+  isDefault Boolean  @default(false)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant      Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  stockLevels InventoryBalance[]
+  movements   InventoryMovement[]
+  goodsReceipts GoodsReceipt[]
+  purchaseReturns PurchaseReturn[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+  @@map("inventory_locations")
+}
+
+model InventoryBalance {
+  id         String   @id @default(cuid())
+  tenantId   String
+  partId     String
+  locationId String
+  quantity   Decimal  @default(0) @db.Decimal(12, 3)
+  updatedAt  DateTime @updatedAt
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  part     InventoryPart     @relation(fields: [tenantId, partId], references: [tenantId, id], onDelete: Cascade)
+  location InventoryLocation @relation(fields: [tenantId, locationId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, partId, locationId])
+  @@index([tenantId, locationId])
+  @@map("inventory_balances")
+}
+
+model InventoryMovement {
+  id           String                @id @default(cuid())
+  tenantId     String
+  partId       String
+  locationId   String
+  movementType InventoryMovementType
+  quantity     Decimal               @db.Decimal(12, 3)
+  jobId        String?
+  note         String?
+  actorUserId  String
+  createdAt    DateTime              @default(now())
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  part     InventoryPart     @relation(fields: [tenantId, partId], references: [tenantId, id], onDelete: Restrict)
+  location InventoryLocation @relation(fields: [tenantId, locationId], references: [tenantId, id], onDelete: Restrict)
+  job      ServiceJob?       @relation(fields: [tenantId, jobId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, partId, createdAt])
+  @@index([tenantId, jobId])
+  @@map("inventory_movements")
+}
+
+
+model Supplier {
+  id             String   @id @default(cuid())
+  tenantId       String
+  supplierCode   String
+  name           String
+  contactName    String?
+  email          String?
+  phone          String
+  gstin          String?
+  address        String?
+  paymentTermsDays Int    @default(0)
+  notes          String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  purchaseOrders PurchaseOrder[]
+  goodsReceipts  GoodsReceipt[]
+  purchaseReturns PurchaseReturn[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, supplierCode])
+  @@index([tenantId, name])
+  @@index([tenantId, isActive])
+  @@map("suppliers")
+}
+
+model PurchaseOrder {
+  id              String              @id @default(cuid())
+  tenantId        String
+  supplierId      String
+  poNumber        String
+  status          PurchaseOrderStatus @default(DRAFT)
+  orderDate       DateTime            @default(now())
+  expectedDate    DateTime?
+  subtotal        Decimal             @default(0) @db.Decimal(12, 2)
+  taxAmount       Decimal             @default(0) @db.Decimal(12, 2)
+  total           Decimal             @default(0) @db.Decimal(12, 2)
+  notes           String?
+  createdByUserId String
+  approvedByUserId String?
+  approvedAt      DateTime?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  supplier     Supplier           @relation(fields: [tenantId, supplierId], references: [tenantId, id], onDelete: Restrict)
+  items        PurchaseOrderItem[]
+  receipts     GoodsReceipt[]
+  returns      PurchaseReturn[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, poNumber])
+  @@index([tenantId, status, orderDate])
+  @@index([tenantId, supplierId])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id                String   @id @default(cuid())
+  tenantId          String
+  purchaseOrderId   String
+  partId            String
+  description       String
+  quantity          Decimal  @db.Decimal(12, 3)
+  receivedQuantity  Decimal  @default(0) @db.Decimal(12, 3)
+  unitCost          Decimal  @db.Decimal(12, 2)
+  taxRate           Decimal  @default(0) @db.Decimal(5, 2)
+  lineTotal         Decimal  @db.Decimal(12, 2)
+  createdAt         DateTime @default(now())
+
+  tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  purchaseOrder PurchaseOrder @relation(fields: [tenantId, purchaseOrderId], references: [tenantId, id], onDelete: Cascade)
+  part          InventoryPart @relation(fields: [tenantId, partId], references: [tenantId, id], onDelete: Restrict)
+  receiptItems  GoodsReceiptItem[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, purchaseOrderId])
+  @@index([tenantId, partId])
+  @@map("purchase_order_items")
+}
+
+model GoodsReceipt {
+  id              String            @id @default(cuid())
+  tenantId        String
+  purchaseOrderId String
+  supplierId      String
+  locationId      String
+  receiptNumber   String
+  status          GoodsReceiptStatus @default(POSTED)
+  receivedAt      DateTime          @default(now())
+  notes           String?
+  receivedByUserId String
+  createdAt       DateTime          @default(now())
+
+  tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  purchaseOrder PurchaseOrder @relation(fields: [tenantId, purchaseOrderId], references: [tenantId, id], onDelete: Restrict)
+  supplier      Supplier      @relation(fields: [tenantId, supplierId], references: [tenantId, id], onDelete: Restrict)
+  location      InventoryLocation @relation(fields: [tenantId, locationId], references: [tenantId, id], onDelete: Restrict)
+  items         GoodsReceiptItem[]
+  returns       PurchaseReturn[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, receiptNumber])
+  @@index([tenantId, receivedAt])
+  @@index([tenantId, purchaseOrderId])
+  @@map("goods_receipts")
+}
+
+model GoodsReceiptItem {
+  id                  String   @id @default(cuid())
+  tenantId            String
+  goodsReceiptId      String
+  purchaseOrderItemId String
+  partId              String
+  quantityReceived    Decimal  @db.Decimal(12, 3)
+  quantityAccepted    Decimal  @db.Decimal(12, 3)
+  quantityDamaged     Decimal  @default(0) @db.Decimal(12, 3)
+  unitCost            Decimal  @db.Decimal(12, 2)
+  createdAt           DateTime @default(now())
+
+  tenant            Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  goodsReceipt      GoodsReceipt      @relation(fields: [tenantId, goodsReceiptId], references: [tenantId, id], onDelete: Cascade)
+  purchaseOrderItem PurchaseOrderItem @relation(fields: [tenantId, purchaseOrderItemId], references: [tenantId, id], onDelete: Restrict)
+  part              InventoryPart     @relation(fields: [tenantId, partId], references: [tenantId, id], onDelete: Restrict)
+  returnItems       PurchaseReturnItem[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, goodsReceiptId])
+  @@index([tenantId, purchaseOrderItemId])
+  @@map("goods_receipt_items")
+}
+
+model PurchaseReturn {
+  id              String               @id @default(cuid())
+  tenantId        String
+  goodsReceiptId  String
+  purchaseOrderId String
+  supplierId      String
+  locationId      String
+  returnNumber    String
+  status          PurchaseReturnStatus @default(POSTED)
+  reason          String
+  returnedAt      DateTime             @default(now())
+  createdByUserId String
+  createdAt       DateTime             @default(now())
+
+  tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  goodsReceipt  GoodsReceipt  @relation(fields: [tenantId, goodsReceiptId], references: [tenantId, id], onDelete: Restrict)
+  purchaseOrder PurchaseOrder @relation(fields: [tenantId, purchaseOrderId], references: [tenantId, id], onDelete: Restrict)
+  supplier      Supplier      @relation(fields: [tenantId, supplierId], references: [tenantId, id], onDelete: Restrict)
+  location      InventoryLocation @relation(fields: [tenantId, locationId], references: [tenantId, id], onDelete: Restrict)
+  items         PurchaseReturnItem[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, returnNumber])
+  @@index([tenantId, returnedAt])
+  @@map("purchase_returns")
+}
+
+model PurchaseReturnItem {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  purchaseReturnId   String
+  goodsReceiptItemId String
+  partId             String
+  quantity           Decimal  @db.Decimal(12, 3)
+  reason             String?
+  createdAt          DateTime @default(now())
+
+  tenant        Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  purchaseReturn PurchaseReturn  @relation(fields: [tenantId, purchaseReturnId], references: [tenantId, id], onDelete: Cascade)
+  goodsReceiptItem GoodsReceiptItem @relation(fields: [tenantId, goodsReceiptItemId], references: [tenantId, id], onDelete: Restrict)
+  part          InventoryPart    @relation(fields: [tenantId, partId], references: [tenantId, id], onDelete: Restrict)
+
+  @@unique([tenantId, id])
+  @@index([tenantId, purchaseReturnId])
+  @@index([tenantId, goodsReceiptItemId])
+  @@map("purchase_return_items")
 }

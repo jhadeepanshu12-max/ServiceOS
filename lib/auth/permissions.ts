@@ -11,6 +11,10 @@ export const PERMISSIONS = [
   "customers:delete",
   "assets:read",
   "assets:manage",
+  "inventory:read",
+  "inventory:manage",
+  "procurement:read",
+  "procurement:manage",
   "requests:read",
   "requests:create",
   "requests:update",
@@ -36,17 +40,17 @@ const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
   ADMIN: PERMISSIONS.filter((permission) => permission !== "tenant:update"),
   COORDINATOR: [
     "tenant:read", "members:read", "customers:read", "customers:create",
-    "customers:update", "assets:read", "assets:manage", "requests:read",
+    "customers:update", "assets:read", "assets:manage", "inventory:read", "inventory:manage", "procurement:read", "procurement:manage", "requests:read",
     "requests:create", "requests:update", "jobs:read", "jobs:create",
     "jobs:assign", "jobs:update", "quotations:read", "quotations:manage",
     "invoices:read", "reports:read",
   ],
   TECHNICIAN: [
-    "tenant:read", "customers:read", "assets:read", "requests:read",
+    "tenant:read", "customers:read", "assets:read", "inventory:read", "requests:read",
     "jobs:read", "jobs:complete_assigned",
   ],
   ACCOUNTANT: [
-    "tenant:read", "customers:read", "quotations:read", "invoices:read",
+    "tenant:read", "customers:read", "inventory:read", "procurement:read", "quotations:read", "invoices:read",
     "invoices:manage", "payments:read", "payments:record", "reports:read",
   ],
 };

@@ -27,6 +27,9 @@ export function FinanceWorkspace({ mode }: { mode: Mode }) {
   const tenantId = auth?.tenant.id;
   const permissions = auth?.permissions ?? [];
   const canCreate = mode === "quotations" ? permissions.includes("quotations:manage") : mode === "invoices" ? permissions.includes("invoices:manage") : permissions.includes("payments:record");
+  const canManageQuotes = permissions.includes("quotations:manage");
+  const canManageInvoices = permissions.includes("invoices:manage");
+  const canRefundPayments = permissions.includes("payments:record");
   const [rows,setRows] = useState<Row[]>([]);
   const [customers,setCustomers] = useState<Customer[]>([]);
   const [invoices,setInvoices] = useState<Invoice[]>([]);
@@ -39,6 +42,20 @@ export function FinanceWorkspace({ mode }: { mode: Mode }) {
   const [form,setForm] = useState({ customerId:"", invoiceId:"", description:"", quantity:"1", unitPrice:"", taxRate:"0", discount:"0", dueDate:"", validUntil:"", amount:"", method:"UPI", transactionRef:"", notes:"" });
   const title = mode === "quotations" ? "Quotations" : mode === "invoices" ? "Invoices" : "Payments";
   const endpoint = `/api/${mode}`;
+  async function downloadDocument(path: string, filename: string) {
+    if (!tenantId) return;
+    try {
+      const response = await fetch(path, { headers: { "x-tenant-id": tenantId }, cache: "no-store" });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(payload.error ?? "Document download failed.");
+      }
+      const objectUrl = URL.createObjectURL(await response.blob());
+      const anchor = document.createElement("a"); anchor.href = objectUrl; anchor.download = filename;
+      document.body.appendChild(anchor); anchor.click(); anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Document download failed."); }
+  }
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!tenantId) return;
     try {
@@ -60,6 +77,17 @@ export function FinanceWorkspace({ mode }: { mode: Mode }) {
   const total = rows.reduce((s,r)=>s+Number(mode==="payments"?r.amount:r.total??0),0);
   const paid = rows.reduce((s,r)=>s+Number(r.amountPaid??0),0);
   const selectedInvoice = invoices.find(i=>i.id===form.invoiceId);
+
+  async function runWorkflowAction(path: string, method: "PATCH" | "POST", body?: Record<string, unknown>) {
+    if (!tenantId) return;
+    setError("");
+    try {
+      const response = await fetch(path, { method, headers: { "content-type": "application/json", "x-tenant-id": tenantId }, body: body ? JSON.stringify(body) : undefined });
+      const result = await response.json() as Payload<unknown>;
+      if (!response.ok) throw new Error(result.error ?? "Finance action could not be completed.");
+      setRefresh(v => v + 1);
+    } catch (e) { setError(e instanceof Error ? e.message : "Finance action could not be completed."); }
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault(); if(!tenantId) return;
@@ -95,8 +123,8 @@ export function FinanceWorkspace({ mode }: { mode: Mode }) {
       <div className="directory-toolbar"><label className="directory-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder={`Search ${title.toLowerCase()}, customer or status`}/></label><button className={button} onClick={()=>{setLoading(true);setError("");setRefresh(v=>v+1);}}><RefreshCw size={13}/>Refresh</button></div>
       {error&&<div role="alert" className="module-alert"><AlertCircle size={15}/>{error}</div>}
       {loading?<div className="directory-empty">Loading {title.toLowerCase()}…</div>:visible.length===0?<div className="directory-empty"><FileText size={22}/><strong>No {title.toLowerCase()} found</strong><span>{query?"Try another search term.":`Create your first ${mode==="payments"?"payment record":mode.slice(0,-1)} to get started.`}</span></div>:
-      <div className="overflow-x-auto"><table className="directory-table"><thead><tr>{mode==="payments"?<><th>PAYMENT</th><th>INVOICE</th><th>METHOD</th><th>PAID AT</th><th>STATUS</th><th>AMOUNT</th></>:<><th>REFERENCE</th><th>CUSTOMER</th><th>ISSUED</th><th>VALID / DUE</th><th>STATUS</th><th>TOTAL</th></>}</tr></thead><tbody>
-        {visible.map(r=><tr key={r.id}>{mode==="payments"?<><td><strong>{r.paymentCode}</strong></td><td><strong>{r.invoice?.invoiceCode??"—"}</strong></td><td>{pretty(r.method??"")}</td><td>{r.paidAt?new Date(r.paidAt).toLocaleDateString("en-IN"):"—"}</td><td><span className="status-pill">{pretty(r.status)}</span></td><td><strong>{money(r.amount)}</strong></td></>:<><td><strong>{mode==="quotations"?r.quoteCode:r.invoiceCode}</strong></td><td>{r.customer?.name??"—"}</td><td>{r.issueDate?new Date(r.issueDate).toLocaleDateString("en-IN"):"—"}</td><td>{(mode==="quotations"?r.validUntil:r.dueDate)?new Date((mode==="quotations"?r.validUntil:r.dueDate)!).toLocaleDateString("en-IN"):"—"}</td><td><span className="status-pill">{pretty(r.status)}</span></td><td><strong>{money(r.total)}</strong></td></>}</tr>)}
+      <div className="overflow-x-auto"><table className="directory-table"><thead><tr>{mode==="payments"?<><th>PAYMENT</th><th>INVOICE</th><th>METHOD</th><th>PAID AT</th><th>STATUS</th><th>AMOUNT</th><th>ACTIONS</th></>:<><th>REFERENCE</th><th>CUSTOMER</th><th>ISSUED</th><th>VALID / DUE</th><th>STATUS</th><th>TOTAL</th><th>ACTIONS</th></>}</tr></thead><tbody>
+        {visible.map(r=><tr key={r.id}>{mode==="payments"?<><td><strong>{r.paymentCode}</strong></td><td><strong>{r.invoice?.invoiceCode??"—"}</strong></td><td>{pretty(r.method??"")}</td><td>{r.paidAt?new Date(r.paidAt).toLocaleDateString("en-IN"):"—"}</td><td><span className="status-pill">{pretty(r.status)}</span></td><td><strong>{money(r.amount)}</strong></td><td>{canRefundPayments && r.status === "COMPLETED" ? <button className={button} onClick={() => { if (window.confirm("Refund this completed payment in ServiceOS? This updates the invoice balance and audit log.")) void runWorkflowAction(`/api/payments/${r.id}/refund`, "POST"); }}>Refund</button> : <span className="text-xs text-[#858b9a]">—</span>}</td></>:<><td><strong>{mode==="quotations"?r.quoteCode:r.invoiceCode}</strong></td><td>{r.customer?.name??"—"}</td><td>{r.issueDate?new Date(r.issueDate).toLocaleDateString("en-IN"):"—"}</td><td>{(mode==="quotations"?r.validUntil:r.dueDate)?new Date((mode==="quotations"?r.validUntil:r.dueDate)!).toLocaleDateString("en-IN"):"—"}</td><td><span className="status-pill">{pretty(r.status)}</span></td><td><strong>{money(r.total)}</strong></td><td><div className="flex flex-wrap gap-2">{mode==="quotations" && permissions.includes("quotations:read") && <button className={button} onClick={() => void downloadDocument(`/api/quotations/${r.id}/pdf`, `${r.quoteCode ?? "quotation"}.pdf`)}>Download PDF</button>}{mode==="invoices" && permissions.includes("invoices:read") && <button className={button} onClick={() => void downloadDocument(`/api/invoices/${r.id}/pdf`, `${r.invoiceCode ?? "invoice"}.pdf`)}>Download PDF</button>}{mode==="quotations" && canManageQuotes && r.status === "DRAFT" && <button className={button} onClick={() => void runWorkflowAction(`/api/quotations/${r.id}`, "PATCH", {status:"SENT"})}>Mark sent</button>}{mode==="quotations" && canManageQuotes && r.status === "SENT" && <><button className={button} onClick={() => void runWorkflowAction(`/api/quotations/${r.id}`, "PATCH", {status:"APPROVED"})}>Approve</button><button className={button} onClick={() => void runWorkflowAction(`/api/quotations/${r.id}`, "PATCH", {status:"REJECTED"})}>Reject</button></>}{mode==="quotations" && canManageInvoices && r.status === "APPROVED" && <button className={primary} onClick={() => void runWorkflowAction(`/api/quotations/${r.id}/convert`, "POST")}>Convert to invoice</button>}{mode==="invoices" && canManageInvoices && r.status === "DRAFT" && <button className={button} onClick={() => void runWorkflowAction(`/api/invoices/${r.id}`, "PATCH", {status:"ISSUED"})}>Issue</button>}{mode==="invoices" && canManageInvoices && ["DRAFT","ISSUED"].includes(r.status) && Number(r.amountPaid??0) === 0 && <button className={button} onClick={() => { if (window.confirm("Void this invoice? This action cannot be undone.")) void runWorkflowAction(`/api/invoices/${r.id}`, "PATCH", {status:"VOID"}); }}>Void</button>}{!((mode==="quotations" && ((canManageQuotes && ["DRAFT","SENT"].includes(r.status)) || (canManageInvoices && r.status === "APPROVED"))) || (mode==="invoices" && canManageInvoices && ["DRAFT","ISSUED"].includes(r.status))) && <span className="text-xs text-[#858b9a]">—</span>}</div></td></>}</tr>)}
       </tbody></table></div>}
       <div className="directory-pagination"><span>Showing {visible.length} of {rows.length} records</span><span className="text-xs text-[#858b9a]">Amounts in INR</span></div>
     </section>

@@ -31,8 +31,10 @@ export async function POST(request: NextRequest, { params }: Ctx) {
       const membership = await tx.membership.findFirst({ where: { id: input.membershipId, tenantId: auth.context.tenant.id, status: "ACTIVE", role: "TECHNICIAN", user: { is: { isActive: true } } }, select: { id: true } });
       if (!membership) throw Object.assign(new Error("Active technician membership not found."), { status: 404 });
       const assignment = await tx.jobAssignment.create({ data: { tenantId: auth.context.tenant.id, jobId, membershipId: membership.id, notes: input.notes } });
-      await tx.serviceJob.update({ where: { id: jobId }, data: { status: "ASSIGNED" } });
-      await tx.jobStatusHistory.create({ data: { tenantId: auth.context.tenant.id, jobId, oldStatus: job.status, newStatus: "ASSIGNED", changedById: auth.context.user.id, note: "Technician assigned" } });
+      if (job.status === "SCHEDULED") {
+        await tx.serviceJob.update({ where: { id: jobId }, data: { status: "ASSIGNED" } });
+        await tx.jobStatusHistory.create({ data: { tenantId: auth.context.tenant.id, jobId, oldStatus: job.status, newStatus: "ASSIGNED", changedById: auth.context.user.id, note: "Technician assigned" } });
+      }
       await auditInTransaction(tx, auth.context, "job.assignment.created", "JobAssignment", assignment.id, { jobId, membershipId: membership.id }, request);
       return assignment;
     });

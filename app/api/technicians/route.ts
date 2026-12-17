@@ -1,6 +1,7 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { hashPassword } from "@/lib/auth/password";
 import { guard, pagination, parseJson, errorResponse } from "@/lib/modules/operations-http";
 import { auditInTransaction } from "@/lib/modules/operations-audit";
 
@@ -99,3 +100,57 @@ export async function GET(request: NextRequest) {
 }
 
 
+
+
+const schema = z.object({
+  fullName: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  phone: z.string().trim().max(30).optional().nullable(),
+  password: z.string().min(12).max(72).refine((value) => Buffer.byteLength(value, "utf8") <= 72, "Password must not exceed 72 UTF-8 bytes.").optional(),
+});
+
+export async function POST(request: NextRequest) {
+  const auth = await guard(request, "members:manage");
+  if ("response" in auth) return auth.response;
+
+  try {
+    const input = schema.parse(await parseJson(request));
+    const result = await prisma.$transaction(async (tx) => {
+      let user = await tx.user.findUnique({ where: { email: input.email } });
+      if (user && !user.isActive) {
+        throw Object.assign(new Error("This user account is inactive."), { status: 409 });
+      }
+      if (!user && !input.password) {
+        throw Object.assign(new Error("A password of at least 12 characters is required for a new account."), { status: 400 });
+      }
+      if (user) {
+        const existing = await tx.membership.findUnique({
+          where: { tenantId_userId: { tenantId: auth.context.tenant.id, userId: user.id } },
+          select: { id: true },
+        });
+        if (existing) throw Object.assign(new Error("This user is already a member of this workspace."), { status: 409 });
+        user = await tx.user.update({
+          where: { id: user.id },
+          data: { fullName: input.fullName, phone: input.phone || null },
+        });
+      } else {
+        const passwordHash = await hashPassword(input.password!);
+        user = await tx.user.create({
+          data: { fullName: input.fullName, email: input.email, phone: input.phone || null, passwordHash },
+        });
+      }
+      const membership = await tx.membership.create({
+        data: { tenantId: auth.context.tenant.id, userId: user.id, role: "TECHNICIAN", status: "ACTIVE" },
+        select: {
+          id: true, status: true, role: true, joinedAt: true,
+          user: { select: { id: true, fullName: true, email: true, phone: true, isActive: true, lastLoginAt: true } },
+        },
+      });
+      await auditInTransaction(tx, auth.context, "technician.membership.created", "Membership", membership.id, { userId: user.id }, request);
+      return membership;
+    });
+    return NextResponse.json({ data: result }, { status: 201 });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}

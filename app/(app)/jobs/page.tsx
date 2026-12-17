@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { CalendarClock, CheckCircle2, ChevronLeft, ChevronRight, Clock3, Search, Wrench, Users, X } from "lucide-react";
 import { useAuth } from "@/components/providers/auth-provider";
 
@@ -12,6 +12,7 @@ type Job = {
 };
 type Result = { data?: Job[]; pagination?: { total: number; pages: number }; error?: string };
 type Technician = { id: string; user: { fullName: string; email: string } };
+type RequestOption = { id: string; requestCode: string; title: string; customer: { name: string }; jobs?: { id: string }[] };
 const statuses: JobStatus[] = ["SCHEDULED","ASSIGNED","EN_ROUTE","IN_PROGRESS","ON_HOLD","COMPLETED","CANCELLED"];
 const label = (s: string) => s.replaceAll("_"," ").toLowerCase().replace(/\b\w/g,c=>c.toUpperCase());
 const dateTime = (v: string | null) => v ? new Intl.DateTimeFormat("en-IN",{dateStyle:"medium",timeStyle:"short"}).format(new Date(v)) : "Not scheduled";
@@ -22,6 +23,7 @@ export default function JobsPage() {
   const permissions = auth?.permissions ?? [];
   const canUpdate = permissions.includes("jobs:update");
   const canAssign = permissions.includes("jobs:assign");
+  const canCreate = permissions.includes("jobs:create");
   const [jobs,setJobs] = useState<Job[]>([]);
   const [status,setStatus] = useState("ALL");
   const [search,setSearch] = useState("");
@@ -36,6 +38,13 @@ export default function JobsPage() {
   const [technicians,setTechnicians] = useState<Technician[]>([]);
   const [membershipId,setMembershipId] = useState("");
   const [assignNotes,setAssignNotes] = useState("");
+  const [showCreate,setShowCreate] = useState(false);
+  const [approvedRequests,setApprovedRequests] = useState<RequestOption[]>([]);
+  const [requestId,setRequestId] = useState("");
+  const [jobStart,setJobStart] = useState("");
+  const [jobEnd,setJobEnd] = useState("");
+  const [jobInternalNotes,setJobInternalNotes] = useState("");
+  const [jobCustomerNotes,setJobCustomerNotes] = useState("");
 
   const load = useCallback(async (signal?:AbortSignal) => {
     if (!tenantId) return;
@@ -60,6 +69,36 @@ export default function JobsPage() {
     completed:jobs.filter(j=>j.status==="COMPLETED").length,
   }),[jobs]);
   const visible=jobs.filter(j=>`${j.jobCode} ${j.request?.requestCode??""} ${j.request?.customer?.name??""} ${j.request?.title??""}`.toLowerCase().includes(search.toLowerCase()));
+
+  async function openCreateJob() {
+    if (!tenantId || !canCreate) return;
+    setError("");
+    try {
+      const response = await fetch("/api/service-requests?status=APPROVED&page=1&pageSize=100", { headers: { "x-tenant-id": tenantId }, cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error ?? "Approved requests could not be loaded.");
+      const available = (payload.data ?? []).filter((item: RequestOption) => !item.jobs?.length);
+      setApprovedRequests(available); setRequestId(available[0]?.id ?? ""); setShowCreate(true);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Approved requests could not be loaded."); }
+  }
+
+  async function createJob(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!tenantId || !requestId) return;
+    setSaving("create"); setError("");
+    try {
+      const response = await fetch("/api/jobs", { method: "POST", headers: { "content-type": "application/json", "x-tenant-id": tenantId }, body: JSON.stringify({
+        requestId, scheduledStart: jobStart ? new Date(jobStart).toISOString() : null,
+        scheduledEnd: jobEnd ? new Date(jobEnd).toISOString() : null,
+        internalNotes: jobInternalNotes || null, customerNotes: jobCustomerNotes || null,
+      }) });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error ?? "Job could not be created.");
+      setShowCreate(false); setRequestId(""); setJobStart(""); setJobEnd(""); setJobInternalNotes(""); setJobCustomerNotes("");
+      setPage(1); setStatus("ALL"); setRefresh((value) => value + 1);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Job could not be created."); }
+    finally { setSaving(""); }
+  }
 
   async function updateStatus(id:string,next:JobStatus) {
     if(!tenantId || !canUpdate) return;
@@ -122,6 +161,7 @@ export default function JobsPage() {
   return <main className="module-page">
     <header className="module-heading">
       <div><div className="eyebrow">WORKSPACE / SERVICE DELIVERY</div><h1>Jobs & scheduling</h1><p>Coordinate approved work, track progress and manage service appointments.</p></div>
+      {canCreate && <button onClick={() => void openCreateJob()} className="h-10 border border-[#59665d] bg-[#dce5dc] px-4 text-[12px] font-semibold text-[#182019] transition hover:bg-white">Create job</button>}
     </header>
     <section className="request-metrics">
       <div><span><Wrench size={15}/> ACTIVE JOBS</span><strong>{counts.active}</strong><small>In this view</small></div>
@@ -150,5 +190,17 @@ export default function JobsPage() {
       {error && <div className="module-alert">{error}</div>}
       <div className="modal-actions"><button className="secondary-action" onClick={()=>setAssignJob(null)}>Close</button><button className="primary-action" disabled={!membershipId||!!saving} onClick={()=>void addAssignment()}>{saving?"Saving…":"Assign technician"}</button></div>
     </div></section></div>}
+    {showCreate && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && saving !== "create") setShowCreate(false); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="create-job-title" className="w-full max-w-xl border border-[#3a4149] bg-[#171b20] p-6 shadow-2xl">
+        <div className="mb-5"><p className="text-[9px] font-semibold tracking-[0.18em] text-[#8e9b91]">SERVICE DELIVERY / WORK ORDER</p><h2 id="create-job-title" className="mt-2 text-xl font-semibold">Create job</h2><p className="mt-1 text-xs text-[#9299a3]">Choose an approved request without an existing job.</p></div>
+        {approvedRequests.length === 0 ? <div className="border border-[#454b54] bg-[#111519] p-4 text-sm text-[#aeb5bf]">No approved requests are available for job creation.</div> : <form onSubmit={createJob} className="space-y-4">
+          <label className="block text-xs text-[#b7bdc5]">Approved service request<select required value={requestId} onChange={(e) => setRequestId(e.target.value)} className="mt-1.5 h-11 w-full border border-[#3a4149] bg-[#101317] px-3 text-sm text-white outline-none"><option value="">Select request</option>{approvedRequests.map((item) => <option key={item.id} value={item.id}>{item.requestCode} — {item.customer?.name} · {item.title}</option>)}</select></label>
+          <div className="grid gap-3 sm:grid-cols-2"><label className="block text-xs text-[#b7bdc5]">Scheduled start<input type="datetime-local" value={jobStart} onChange={(e) => setJobStart(e.target.value)} className="mt-1.5 h-10 w-full border border-[#3a4149] bg-[#101317] px-3 text-sm text-white" /></label><label className="block text-xs text-[#b7bdc5]">Scheduled end<input type="datetime-local" min={jobStart || undefined} value={jobEnd} onChange={(e) => setJobEnd(e.target.value)} className="mt-1.5 h-10 w-full border border-[#3a4149] bg-[#101317] px-3 text-sm text-white" /></label></div>
+          <label className="block text-xs text-[#b7bdc5]">Internal notes<textarea maxLength={3000} value={jobInternalNotes} onChange={(e) => setJobInternalNotes(e.target.value)} rows={2} className="mt-1.5 w-full border border-[#3a4149] bg-[#101317] p-3 text-sm text-white" /></label>
+          <label className="block text-xs text-[#b7bdc5]">Customer notes<textarea maxLength={3000} value={jobCustomerNotes} onChange={(e) => setJobCustomerNotes(e.target.value)} rows={2} className="mt-1.5 w-full border border-[#3a4149] bg-[#101317] p-3 text-sm text-white" /></label>
+          <div className="flex justify-end gap-2 border-t border-[#303740] pt-4"><button type="button" onClick={() => setShowCreate(false)} disabled={saving === "create"} className="h-10 border border-[#414852] px-4 text-xs text-[#c0c5cc]">Cancel</button><button type="submit" disabled={saving === "create" || !requestId} className="h-10 bg-[#dce5dc] px-5 text-xs font-semibold text-[#182019] disabled:opacity-50">{saving === "create" ? "Creating..." : "Create job"}</button></div>
+        </form>}
+      </section>
+    </div>}
   </main>;
 }

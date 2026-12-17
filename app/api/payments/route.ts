@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { PaymentMethod, PaymentStatus, InvoiceStatus } from "@prisma/client";
+import { PaymentMethod, PaymentStatus } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { tenantCreateData, tenantWhere } from "@/lib/auth/tenant-scope";
 import { authorize, readJson, validationError, pageParams, isPrismaCode } from "@/lib/api/route-helpers";
 import { writeAuditLog } from "@/lib/modules/audit";
+import { validateInvoicePayment } from "@/lib/modules/finance-calculations";
 
 const schema = z.object({ invoiceId: z.string().min(1), amount: z.number().positive().max(100000000), method: z.nativeEnum(PaymentMethod), status: z.nativeEnum(PaymentStatus).default("COMPLETED"), transactionRef: z.string().max(160).nullable().optional(), paidAt: z.coerce.date().optional(), notes: z.string().max(2000).nullable().optional() });
 const code = () => `PAY-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
@@ -32,13 +33,19 @@ export async function POST(request: NextRequest) {
     const data = await prisma.$transaction(async (tx) => {
       const invoice = await tx.invoice.findFirst({ where: tenantWhere(auth.context, { id: parsed.data.invoiceId }), select: { id: true, total: true, amountPaid: true, status: true } });
       if (!invoice) throw new Error("INVOICE_NOT_FOUND");
-      if (invoice.status === "VOID") throw new Error("INVOICE_VOID");
+      const balance = validateInvoicePayment({
+        invoiceStatus: invoice.status,
+        invoiceTotal: Number(invoice.total),
+        amountPaid: Number(invoice.amountPaid),
+        paymentAmount: parsed.data.amount,
+        paymentStatus: parsed.data.status,
+      });
       const payment = await tx.payment.create({ data: tenantCreateData(auth.context, { ...parsed.data, paymentCode: code() }) });
       if (parsed.data.status === "COMPLETED") {
-        const amountPaid = Number(invoice.amountPaid) + parsed.data.amount;
-        const total = Number(invoice.total);
-        const status = amountPaid >= total ? InvoiceStatus.PAID : InvoiceStatus.PARTIALLY_PAID;
-        await tx.invoice.updateMany({ where: tenantWhere(auth.context, { id: invoice.id }), data: { amountPaid, status } });
+        await tx.invoice.updateMany({
+          where: tenantWhere(auth.context, { id: invoice.id }),
+          data: { amountPaid: balance.nextAmountPaid, status: balance.nextStatus },
+        });
       }
       return payment;
     });
@@ -47,6 +54,10 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof Error && error.message === "INVOICE_NOT_FOUND") return NextResponse.json({ error: "Invoice not found." }, { status: 404 });
     if (error instanceof Error && error.message === "INVOICE_VOID") return NextResponse.json({ error: "Cannot record payment against a void invoice." }, { status: 409 });
+    if (error instanceof Error && error.message === "INVOICE_PAID") return NextResponse.json({ error: "Invoice is already fully paid." }, { status: 409 });
+    if (error instanceof Error && error.message === "INVOICE_NOT_ISSUED") return NextResponse.json({ error: "Issue the invoice before recording a payment." }, { status: 409 });
+    if (error instanceof Error && error.message === "PAYMENT_EXCEEDS_BALANCE") return NextResponse.json({ error: "Payment exceeds the outstanding invoice balance." }, { status: 400 });
+    if (error instanceof Error && error.message === "REFUND_REQUIRES_REFUND_WORKFLOW") return NextResponse.json({ error: "Refunds must use the refund workflow." }, { status: 409 });
     if (isPrismaCode(error, "P2002")) return NextResponse.json({ error: "Payment code conflict. Retry." }, { status: 409 });
     throw error;
   }

@@ -7,7 +7,7 @@ import {
 
 describe("RBAC permission matrix", () => {
   it("grants OWNER every declared permission", () => {
-    expect(getRolePermissions("OWNER")).toHaveLength(26);
+    expect(getRolePermissions("OWNER")).toHaveLength(30);
   });
 
   it("does not let ADMIN change tenant ownership-level settings", () => {
