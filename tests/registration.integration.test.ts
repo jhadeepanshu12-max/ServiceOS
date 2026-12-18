@@ -50,20 +50,19 @@ describe("Registration API integration", () => {
 
     const databaseUrl = new URL(originalUrl);
 
-    const currentDatabase = decodeURIComponent(
-      databaseUrl.pathname.replace(/^\/+/, ""),
-    );
+const currentDatabase = decodeURIComponent(
+  databaseUrl.pathname.replace(/^\/+/, ""),
+);
 
-    // Safety guard: never run these tests against the development database.
-    if (currentDatabase !== "serviceos") {
-      throw new Error(
-        "Expected DATABASE_URL to point to serviceos. Refusing to run tests.",
-      );
-    }
-
-    databaseUrl.pathname = "/serviceos_test";
-
-    process.env.DATABASE_URL = databaseUrl.toString();
+if (
+  currentDatabase !== "serviceos_test" ||
+  !["127.0.0.1", "localhost"].includes(databaseUrl.hostname) ||
+  databaseUrl.port !== "5432"
+) {
+  throw new Error(
+    "Integration tests require the local serviceos_test database on port 5432. Refusing to run.",
+  );
+}
 
     process.env.JWT_SECRET ??=
       "serviceos_integration_test_secret_123456789";

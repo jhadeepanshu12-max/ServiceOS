@@ -39,14 +39,19 @@ describe("Login API integration tests", () => {
 
     const databaseUrl = new URL(configuredUrl);
 
-    if (databaseUrl.pathname !== "/serviceos") {
-      throw new Error(
-        "Expected the main DATABASE_URL to point to serviceos.",
-      );
-    }
+const databaseName = decodeURIComponent(
+  databaseUrl.pathname.replace(/^\/+/, ""),
+);
 
-    databaseUrl.pathname = "/serviceos_test";
-    process.env.DATABASE_URL = databaseUrl.toString();
+if (
+  databaseName !== "serviceos_test" ||
+  !["127.0.0.1", "localhost"].includes(databaseUrl.hostname) ||
+  databaseUrl.port !== "5432"
+) {
+  throw new Error(
+    "Integration tests require the local serviceos_test database on port 5432. Refusing to run.",
+  );
+}
 
     process.env.JWT_SECRET ??=
       "serviceos-integration-test-secret-at-least-32-characters";
