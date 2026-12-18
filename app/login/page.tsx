@@ -1,5 +1,6 @@
- "use client";
+"use client";
 
+import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -28,12 +29,14 @@ export default function LoginPage() {
     event.preventDefault();
     setBusy(true);
     setError("");
+
     try {
       if (memberships) {
         if (!selectedTenant) {
           setError("Choose a workspace to continue.");
           return;
         }
+
         window.localStorage.setItem("serviceos.tenant", selectedTenant);
         router.replace("/overview");
         router.refresh();
@@ -45,7 +48,9 @@ export default function LoginPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
       });
+
       const payload = await response.json();
+
       if (!response.ok || !payload.success) {
         setError(payload.message ?? "Unable to sign in with those details.");
         return;
@@ -75,10 +80,16 @@ export default function LoginPage() {
     <main className="service-login min-h-screen">
       <section className="service-login-form-side">
         <div className="service-login-brand">
-          <div className="service-login-mark"><Activity size={19} strokeWidth={1.8} /></div>
+          <div className="service-login-mark">
+            <Activity size={19} strokeWidth={1.8} />
+          </div>
           <div>
-            <div className="text-[15px] font-semibold tracking-[-0.03em] text-white">ServiceOS</div>
-            <div className="mt-0.5 text-[9px] font-medium tracking-[0.2em] text-[#737780]">OPERATIONS PLATFORM</div>
+            <div className="text-[15px] font-semibold tracking-[-0.03em] text-white">
+              ServiceOS
+            </div>
+            <div className="mt-0.5 text-[9px] font-medium tracking-[0.2em] text-[#737780]">
+              OPERATIONS PLATFORM
+            </div>
           </div>
         </div>
 
@@ -102,7 +113,9 @@ export default function LoginPage() {
             {!memberships ? (
               <>
                 <label className="block">
-                  <span className="mb-2 block text-[11px] font-medium text-[#c5c7cc]">Work email</span>
+                  <span className="mb-2 block text-[11px] font-medium text-[#c5c7cc]">
+                    Work email
+                  </span>
                   <span className="service-input-wrap">
                     <Mail size={16} className="shrink-0 text-[#777d87]" />
                     <input
@@ -118,7 +131,9 @@ export default function LoginPage() {
                 </label>
 
                 <label className="block">
-                  <span className="mb-2 block text-[11px] font-medium text-[#c5c7cc]">Password</span>
+                  <span className="mb-2 block text-[11px] font-medium text-[#c5c7cc]">
+                    Password
+                  </span>
                   <span className="service-input-wrap">
                     <LockKeyhole size={16} className="shrink-0 text-[#777d87]" />
                     <input
@@ -160,8 +175,12 @@ export default function LoginPage() {
                         <Building2 size={16} />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-medium text-[#eeeeec]">{membership.tenant.name}</span>
-                        <span className="mt-1 block text-[10px] uppercase tracking-[0.12em] text-[#777d87]">{membership.role.replaceAll("_", " ")}</span>
+                        <span className="block truncate text-[13px] font-medium text-[#eeeeec]">
+                          {membership.tenant.name}
+                        </span>
+                        <span className="mt-1 block text-[10px] uppercase tracking-[0.12em] text-[#777d87]">
+                          {membership.role.replaceAll("_", " ")}
+                        </span>
                       </span>
                       {selected && <Check size={16} className="text-white" />}
                     </button>
@@ -171,7 +190,10 @@ export default function LoginPage() {
             )}
 
             {error && (
-              <div role="alert" className="border border-[#68434a] bg-[#261b1e] px-3 py-2.5 text-[11px] leading-5 text-[#f0b9c0]">
+              <div
+                role="alert"
+                className="border border-[#68434a] bg-[#261b1e] px-3 py-2.5 text-[11px] leading-5 text-[#f0b9c0]"
+              >
                 {error}
               </div>
             )}
@@ -181,14 +203,36 @@ export default function LoginPage() {
               disabled={busy || (!!memberships && !selectedTenant)}
               className="service-login-submit"
             >
-              <span>{busy ? "Please wait..." : memberships ? "Continue to workspace" : "Sign in"}</span>
+              <span>
+                {busy
+                  ? "Please wait..."
+                  : memberships
+                    ? "Continue to workspace"
+                    : "Sign in"}
+              </span>
               <ArrowRight size={16} />
             </button>
+
+            {!memberships && (
+              <div className="border-t border-[#292c31] pt-5 text-center text-[11px] text-[#858a94]">
+                New to ServiceOS?{" "}
+                <Link
+                  href="/register"
+                  className="font-semibold text-[#86efc5] transition hover:text-white"
+                >
+                  Create an account
+                </Link>
+              </div>
+            )}
 
             {memberships && (
               <button
                 type="button"
-                onClick={() => { setMemberships(null); setSelectedTenant(""); setError(""); }}
+                onClick={() => {
+                  setMemberships(null);
+                  setSelectedTenant("");
+                  setError("");
+                }}
                 className="w-full py-2 text-[11px] text-[#858a94] transition hover:text-white"
               >
                 Back to sign in
@@ -225,10 +269,16 @@ export default function LoginPage() {
         </div>
         <div className="service-art-bottom">
           <div>
-            <div className="text-[12px] font-medium tracking-[-0.02em] text-[#e1e2e4]">Operations, in focus.</div>
-            <div className="mt-1 text-[10px] text-[#777d86]">A connected view of the work that moves your business.</div>
+            <div className="text-[12px] font-medium tracking-[-0.02em] text-[#e1e2e4]">
+              Operations, in focus.
+            </div>
+            <div className="mt-1 text-[10px] text-[#777d86]">
+              A connected view of the work that moves your business.
+            </div>
           </div>
-          <div className="text-[9px] tracking-[0.18em] text-[#666c75]">SERVICEOS / 2026</div>
+          <div className="text-[9px] tracking-[0.18em] text-[#666c75]">
+            SERVICEOS / 2026
+          </div>
         </div>
       </aside>
     </main>
